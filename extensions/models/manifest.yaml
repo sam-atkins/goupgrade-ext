@@ -1,7 +1,7 @@
 manifestVersion: 1
 
 name: "@dismal_swamper/goupgrade"
-version: "2026.12.27.2"
+version: "2026.12.27.3"
 description: "Upgrade Go projects: bump the Go toolchain version in go.mod, update all module dependencies, and align workspace, Dockerfile, and CI tool versions"
 repository: "https://github.com/sam-atkins/goupgrade-ext"
 license: MIT

@@ -7,6 +7,11 @@ go directive. Each method records what changed — the previous and new Go
 versions, the full per-module require diff, or the Dockerfile tag sync —
 before reporting success or failure.
 
+This extension shells out to the `go` and `git` CLIs (via `Deno.Command`):
+`go` for `go get`, `go work sync`, and `go mod tidy`, and `git` for
+`git ls-remote` when resolving GitHub Action versions. Both must be available
+on `PATH`.
+
 ## Installation
 
 ```sh

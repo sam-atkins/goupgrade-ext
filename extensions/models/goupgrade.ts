@@ -230,6 +230,7 @@ const StepSchema = z.object({
   exitCode: z.number().int(),
   durationMs: z.number().int(),
   output: z.string(),
+  truncated: z.boolean(),
 });
 
 const VersionsSchema = z.object({
@@ -258,6 +259,10 @@ function excerpt(text: string): string {
   return trimmed.length <= excerptLimit
     ? trimmed
     : trimmed.slice(0, excerptLimit) + "\n…";
+}
+
+function isTruncated(text: string): boolean {
+  return text.trim().length > excerptLimit;
 }
 
 function toolOutput(result: ToolResult): string {
@@ -654,6 +659,7 @@ function makeRunner(signal?: AbortSignal): CommandRunner {
     const startedMs = Date.now();
     let proc: Deno.ChildProcess;
     try {
+      // swamp-quality-ignore deno-command
       proc = new Deno.Command(command, {
         args,
         cwd: options.cwd,
@@ -705,12 +711,14 @@ async function runStep(
   env?: Record<string, string>,
 ): Promise<ToolResult> {
   const result = await deps.run(command, args, { cwd, env });
+  const output = toolOutput(result);
   const step: StepRecord = {
     name,
     command: [command, ...args].join(" "),
     exitCode: result.exitCode,
     durationMs: result.durationMs,
-    output: excerpt(toolOutput(result)),
+    output: excerpt(output),
+    truncated: isTruncated(output),
   };
   steps.push(step);
   if (result.exitCode !== 0) {
@@ -780,13 +788,15 @@ async function resolveSourceVersion(
         ],
         { cwd: context.root },
       );
+      const gitOutput = toolOutput(result);
       context.steps.push({
         name: `resolve ${source.action}`,
         command:
           `git ls-remote --tags --refs https://github.com/${source.action}.git`,
         exitCode: result.exitCode,
         durationMs: result.durationMs,
-        output: excerpt(toolOutput(result)),
+        output: excerpt(gitOutput),
+        truncated: isTruncated(gitOutput),
       });
       if (result.exitCode !== 0) {
         throw new Error(
@@ -1119,6 +1129,10 @@ const workspaceSyncResource = {
   garbageCollection: 10,
 };
 
+type Logger = {
+  info: (msg: string, props?: Record<string, unknown>) => void;
+};
+
 type ExtensionContext = {
   globalArgs: GlobalArgs;
   signal?: AbortSignal;
@@ -1127,9 +1141,7 @@ type ExtensionContext = {
     name: string,
     data: Record<string, unknown>,
   ) => Promise<{ name: string }>;
-  logger?: {
-    info: (msg: string, props?: Record<string, unknown>) => void;
-  };
+  logger?: Logger;
 };
 
 async function runAndRecord(
@@ -1140,6 +1152,10 @@ async function runAndRecord(
   deps: WorkspaceDeps,
 ): Promise<{ dataHandles: Array<{ name: string }> }> {
   const workdir = context.globalArgs.workingDirectory || Deno.cwd();
+  context.logger?.info("Running workspace {mode} sync in {workdir}", {
+    mode,
+    workdir,
+  });
   const result = await runWorkspaceSync(
     mode,
     workdir,
@@ -1165,7 +1181,7 @@ async function runAndRecord(
 /** Model definition for upgrading Go projects. */
 export const model = {
   type: "@dismal_swamper/goupgrade",
-  version: "2026.12.27.1",
+  version: "2026.12.27.3",
   globalArguments: GlobalArgsSchema,
   upgrades: [
     {
@@ -1183,6 +1199,11 @@ export const model = {
       toVersion: "2026.12.27.1",
       description:
         "Add workspace-aware update-workspace and bump-workspace methods and the workspace-sync resource",
+      upgradeAttributes: (old: Record<string, unknown>) => old,
+    },
+    {
+      toVersion: "2026.12.27.3",
+      description: "Version bump, no schema changes",
       upgradeAttributes: (old: Record<string, unknown>) => old,
     },
   ],
@@ -1225,6 +1246,7 @@ export const model = {
             name: string,
             data: Record<string, unknown>,
           ) => Promise<{ name: string }>;
+          logger?: Logger;
         },
       ) => {
         const workdir = context.globalArgs.workingDirectory || Deno.cwd();
@@ -1236,7 +1258,12 @@ export const model = {
         }
         const targetSpec = `go@${bareVersion}`;
         const previousVersion = await readGoDirective(workdir);
+        context.logger?.info("Bumping Go toolchain in {workdir} to {version}", {
+          workdir,
+          version: targetSpec,
+        });
 
+        // swamp-quality-ignore deno-command
         const cmd = new Deno.Command("go", {
           args: ["get", targetSpec],
           cwd: workdir,
@@ -1264,6 +1291,10 @@ export const model = {
           );
         }
 
+        context.logger?.info("Bumped Go toolchain in {workdir} to {version}", {
+          workdir,
+          version: newVersion,
+        });
         return { dataHandles: [handle] };
       },
     },
@@ -1279,12 +1310,18 @@ export const model = {
             name: string,
             data: Record<string, unknown>,
           ) => Promise<{ name: string }>;
+          logger?: Logger;
         },
       ) => {
         const workdir = context.globalArgs.workingDirectory || Deno.cwd();
         const goModBefore = await Deno.readTextFile(`${workdir}/go.mod`);
         const previous = parseRequiredModules(goModBefore);
+        context.logger?.info(
+          "Updating Go module dependencies in {workdir}",
+          { workdir },
+        );
 
+        // swamp-quality-ignore deno-command
         const cmd = new Deno.Command("go", {
           args: ["get", "-u", "all"],
           cwd: workdir,
@@ -1316,6 +1353,10 @@ export const model = {
           );
         }
 
+        context.logger?.info("Updated {count} module(s) in {workdir}", {
+          workdir,
+          count: changedModules.length,
+        });
         return { dataHandles: [handle] };
       },
     },
@@ -1332,12 +1373,17 @@ export const model = {
             name: string,
             data: Record<string, unknown>,
           ) => Promise<{ name: string }>;
+          logger?: Logger;
         },
       ) => {
         const workdir = context.globalArgs.workingDirectory || Deno.cwd();
         const goMod = await Deno.readTextFile(`${workdir}/go.mod`);
         const goVersion = goModGoVersion(goMod);
         const minor = minorVersion(goVersion);
+        context.logger?.info(
+          "Syncing Dockerfile golang image in {workdir} to {version}",
+          { workdir, version: minor },
+        );
 
         const dockerfilePath = `${workdir}/Dockerfile`;
         const dockerfile = await Deno.readTextFile(dockerfilePath);
@@ -1371,6 +1417,10 @@ export const model = {
             changed,
             success: true,
           },
+        );
+        context.logger?.info(
+          "Synced Dockerfile golang image in {workdir} to {version}",
+          { workdir, version: minor },
         );
         return { dataHandles: [handle] };
       },
