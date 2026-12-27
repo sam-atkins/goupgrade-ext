@@ -126,6 +126,7 @@ const SyncDockerfileOutputSchema = z.object({
   success: z.boolean(),
 });
 
+/** Captured result of running a subprocess. */
 export type ToolResult = {
   command: string;
   exitCode: number;
@@ -134,24 +135,29 @@ export type ToolResult = {
   durationMs: number;
 };
 
+/** Runs a command in a directory and resolves with its captured output. */
 export type CommandRunner = (
   command: string,
   args: string[],
   options: { cwd: string; env?: Record<string, string> },
 ) => Promise<ToolResult>;
 
+/** Fetches a URL and resolves with the parsed JSON body. */
 export type JsonFetcher = (url: string) => Promise<unknown>;
 
+/** Injectable dependencies used by the workspace sync methods. */
 export type WorkspaceDeps = {
   run: CommandRunner;
   fetchJson: JsonFetcher;
 };
 
+/** Where a pinned version is read from. */
 export type VersionSource =
   | { type: "goModule"; module: string }
   | { type: "goProxy"; module: string }
   | { type: "githubAction"; action: string };
 
+/** Where a pinned version is written to. */
 export type VersionTarget =
   | { type: "goMod" }
   | {
@@ -169,11 +175,13 @@ export type VersionTarget =
   }
   | { type: "workflowActionRef" };
 
+/** Copies a version from a source pin to one or more target pins. */
 export type SyncRule = {
   source: VersionSource;
   targets: VersionTarget[];
 };
 
+/** Options that tune how a workspace sync runs. */
 export type WorkspaceSyncOptions = {
   /** Extra environment variables passed to the go commands. */
   env?: Record<string, string>;
@@ -297,6 +305,10 @@ async function writeIfChanged(path: string, content: string): Promise<void> {
   }
 }
 
+/**
+ * Walk up from `startDir` and return the nearest directory containing a
+ * `go.work` file, or null when there is no workspace.
+ */
 export async function findWorkspaceRoot(
   startDir: string,
 ): Promise<string | null> {
@@ -345,6 +357,7 @@ function stripPathToken(token: string): string {
   return withoutComment;
 }
 
+/** Resolve go.work `use` directories to absolute, deduplicated paths. */
 export function resolveWorkspaceModules(
   root: string,
   goWork: string,
@@ -355,11 +368,13 @@ export function resolveWorkspaceModules(
   return [...new Set(dirs)];
 }
 
+/** Return the version from a go.mod `go` directive, or null if absent. */
 export function parseGoDirective(content: string): string | null {
   const match = content.match(/^go\s+(\d+(?:\.\d+)?(?:\.\d+)?)\s*$/m);
   return match ? match[1] : null;
 }
 
+/** Rewrite the `go` and `toolchain` directives in go.mod content. */
 export function rewriteGoDirective(content: string, version: string): string {
   return content.split("\n").map((line) => {
     if (/^go\s+\S+/.test(line)) {
@@ -372,6 +387,7 @@ export function rewriteGoDirective(content: string, version: string): string {
   }).join("\n");
 }
 
+/** Parse go.mod `require` entries into a module-path to version map. */
 export function parseRequiredVersions(content: string): Map<string, string> {
   const versions = new Map<string, string>();
   let inBlock = false;
@@ -397,6 +413,7 @@ export function parseRequiredVersions(content: string): Map<string, string> {
   return versions;
 }
 
+/** Rewrite the version of one module in go.mod `require` entries. */
 export function rewriteRequireVersion(
   content: string,
   modulePath: string,
@@ -423,6 +440,10 @@ function parseSemver(version: string): [number, number, number] | null {
   ];
 }
 
+/**
+ * Compare two versions numerically, returning a negative, zero, or positive
+ * number for `a` less than, equal to, or greater than `b`.
+ */
 export function compareVersions(a: string, b: string): number {
   const pa = parseSemver(a);
   const pb = parseSemver(b);
@@ -439,6 +460,7 @@ function withV(version: string): string {
   return version.startsWith("v") ? version : `v${version}`;
 }
 
+/** Rewrite `golang:<version>` image tags in a Dockerfile to the given version. */
 export function rewriteGolangTags(content: string, minor: string): string {
   return content.replace(
     /golang:(\d+\.\d+(?:\.\d+)?)/g,
@@ -450,6 +472,7 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Rewrite `go install <path>@<version>` pins to the given version. */
 export function rewriteGoInstallPin(
   content: string,
   version: string,
@@ -459,6 +482,7 @@ export function rewriteGoInstallPin(
   return content.replace(pattern, `${installPath}@${withV(version)}`);
 }
 
+/** Rewrite the value of a YAML environment entry such as `GO_VERSION: 1.24`. */
 export function rewriteEnvVersion(
   content: string,
   envName: string,
@@ -471,6 +495,7 @@ export function rewriteEnvVersion(
   return content.replace(pattern, `$1${version}$2`);
 }
 
+/** Rewrite the default value of a Dockerfile `ARG NAME=value` entry. */
 export function rewriteDockerfileArg(
   content: string,
   argName: string,
@@ -483,6 +508,7 @@ export function rewriteDockerfileArg(
   return content.replace(pattern, `$1${version}$2`);
 }
 
+/** Trim a version to its `major.minor` form, preserving any leading `v`. */
 export function majorMinorVersion(version: string): string {
   const match = /^(v?)(\d+)\.(\d+)/.exec(version.trim());
   if (!match) {
@@ -491,6 +517,10 @@ export function majorMinorVersion(version: string): string {
   return `${match[1]}${match[2]}.${match[3]}`;
 }
 
+/**
+ * Set a key on the workflow step that uses `action@...`, optionally
+ * normalizing the version to `major.minor`.
+ */
 export function rewriteWorkflowStepVersion(
   content: string,
   action: string,
@@ -530,6 +560,7 @@ export function rewriteWorkflowStepVersion(
 
 const actionUsePattern = /\buses:\s*([\w.-]+\/[\w.-]+)@([\w.-]+)/g;
 
+/** Rewrite semver-tagged GitHub Action `uses:` refs to the latest versions. */
 export function rewriteActionRefs(
   content: string,
   latest: Record<string, string>,
