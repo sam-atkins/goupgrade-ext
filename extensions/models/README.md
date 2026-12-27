@@ -50,6 +50,62 @@ go directive's major.minor form (e.g. `go 1.27.3` turns
 Dockerfile is already in sync, and fails when no `golang` base image is
 present.
 
+### Workspace-aware methods
+
+When the project is inside a Go workspace (`go.work`), two additional methods
+align the whole workspace:
+
+- `update-workspace` — run `go get -u all` for the model's
+  `workingDirectory`, then `go work sync` and `go mod tidy` for every workspace
+  module, and apply the configured `syncRules`.
+- `bump-workspace` (`--input version=latest`) — bump Go in the model's
+  `workingDirectory`, align `go.work`, every workspace module's `go` directive
+  and all Dockerfile `golang` image tags, and apply the configured `syncRules`.
+
+Both methods accept:
+
+- `env` — optional map of extra environment variables passed to the `go`
+  commands, e.g. `{"GOPRIVATE": "github.com/acme"}` for private modules.
+- `syncRules` — optional list of `{ source, targets }` rules that resolve a
+  version and rewrite pinned references in the repo:
+
+  Sources:
+  - `{ "type": "goModule", "module": "..." }` — highest matching version found
+    in workspace `go.mod` files
+  - `{ "type": "goProxy", "module": "..." }` — latest version from
+    `proxy.golang.org`
+  - `{ "type": "githubAction", "action": "owner/repo" }` — latest release tag
+    for a GitHub Action
+
+  Targets:
+  - `{ "type": "goMod" }` — align the module's version across workspace `go.mod`
+    files (requires `goModule` source)
+  - `{ "type": "goInstall", "path": "...", "scope": "all|dockerfiles|workflows" }`
+    — rewrite `<path>@v...` pins in Dockerfiles/workflows
+  - `{ "type": "workflowEnv", "names": ["..."] }` — rewrite named env values in
+    `.github/workflows/*`
+  - `{ "type": "dockerfileArg", "name": "..." }` — rewrite `ARG <name>=...` in
+    Dockerfiles
+  - `{ "type": "workflowStepVersion", "action": "...", "key": "version", "normalize": "exact|majorMinor" }`
+    — rewrite the input under a matching `uses:` step in workflows
+  - `{ "type": "workflowActionRef" }` — update `uses: <action>@vN` to the
+    resolved action version (requires `githubAction` source)
+
+Example:
+
+```bash
+swamp model method run my-go-upgrade update-workspace \
+  --input 'env:json={"GOPRIVATE":"github.com/acme"}' \
+  --input 'syncRules:json=[{"source":{"type":"goModule","module":"github.com/a-h/templ"},"targets":[{"type":"goMod"},{"type":"goInstall","path":"github.com/a-h/templ/cmd/templ"},{"type":"workflowEnv","names":["TEMPL_VERSION"]}]}]'
+
+swamp model method run my-go-upgrade bump-workspace \
+  --input version=latest \
+  --input 'env:json={"GOPRIVATE":"github.com/acme"}'
+```
+
+Both record their steps, resolved versions under `versions.pins`, and changed
+files in the `workspace-sync` resource.
+
 On any failure, a failure record is written to the corresponding resource
 before the method throws, so the exact command, exit code, and stderr are
 captured in the data model.
