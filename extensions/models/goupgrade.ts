@@ -659,7 +659,7 @@ function makeRunner(signal?: AbortSignal): CommandRunner {
     const startedMs = Date.now();
     let proc: Deno.ChildProcess;
     try {
-      // swamp-quality-ignore deno-command
+      // swamp-quality-ignore deno-command: Go and git CLI tools have no swamp primitives; command and args come from fixed call sites and are documented in the extension README
       proc = new Deno.Command(command, {
         args,
         cwd: options.cwd,
@@ -1263,7 +1263,7 @@ export const model = {
           version: targetSpec,
         });
 
-        // swamp-quality-ignore deno-command
+        // swamp-quality-ignore deno-command: go get is the toolchain bump primitive; the version is validated above and the Go CLI dependency is documented in the extension README
         const cmd = new Deno.Command("go", {
           args: ["get", targetSpec],
           cwd: workdir,
@@ -1321,7 +1321,7 @@ export const model = {
           { workdir },
         );
 
-        // swamp-quality-ignore deno-command
+        // swamp-quality-ignore deno-command: go get -u all is the module update primitive; fixed command with no user input and the Go CLI dependency is documented in the extension README
         const cmd = new Deno.Command("go", {
           args: ["get", "-u", "all"],
           cwd: workdir,

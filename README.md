@@ -1,3 +1,5 @@
 # goupgrade-ext
 
-[Swamp Club](https://swamp-club.com/) extension. See [README.md](extensions/models/README.md) for extension details.
+- [Swamp](https://swamp-club.com/)
+- [Extension page](https://swamp-club.com/extensions/@dismal_swamper/goupgrade)
+- [Extension README](extensions/models/README.md)
