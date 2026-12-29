@@ -53,6 +53,10 @@ async function makeWorkspace(): Promise<string> {
     `ARG TAILWIND_VERSION=4.2.2\n`;
   await writeFile(`${root}/apps/atomic/Dockerfile`, dockerfile);
   await writeFile(`${root}/apps/bookman/Dockerfile`, dockerfile);
+  await writeFile(
+    `${root}/pkgs/lib/Dockerfile`,
+    `FROM golang:1.27-alpine AS lib-builder\n`,
+  );
   const ciWorkflow = `env:\n  TEMPL_VERSION: v0.3.1020\n` +
     `jobs:\n  lint:\n    steps:\n` +
     `      - uses: actions/checkout@v7\n` +
@@ -422,6 +426,10 @@ Deno.test("goupgrade workspace - bump-workspace aligns go.work, all modules, Doc
       assertEquals(wf.includes("version: v2.17"), true);
       assertEquals(wf.includes("templ@v0.3.1020"), false);
     }
+    const libDockerfile = await Deno.readTextFile(
+      `${root}/pkgs/lib/Dockerfile`,
+    );
+    assertEquals(libDockerfile.includes("golang:1.28-alpine"), true);
   } finally {
     await Deno.remove(root, { recursive: true });
   }
@@ -461,10 +469,14 @@ Deno.test("goupgrade workspace - omitting syncRules leaves pins untouched", asyn
   }
 });
 
-Deno.test("goupgrade workspace - rejects incompatible source/target pairs", async () => {
+Deno.test("goupgrade workspace - rejects incompatible source/target pairs before running commands", async () => {
   const root = await makeWorkspace();
+  let called = false;
   const deps: WorkspaceDeps = {
-    run: async (command) => ok(command),
+    run: async (command) => {
+      called = true;
+      return ok(command);
+    },
     fetchJson: async () => ({ Version: "v1.0.0" }),
   };
   try {
@@ -481,6 +493,7 @@ Deno.test("goupgrade workspace - rejects incompatible source/target pairs", asyn
       },
     );
     assertEquals(result.ok, false);
+    assertEquals(called, false);
     assertEquals(
       result.error?.includes(
         "workflowActionRef target requires a githubAction source",

@@ -610,19 +610,12 @@ async function listWorkflowFiles(root: string): Promise<string[]> {
   return files.sort();
 }
 
-async function listAppDirs(
-  root: string,
-  modules: string[],
-): Promise<string[]> {
-  const apps: string[] = [];
+async function listDockerfileDirs(modules: string[]): Promise<string[]> {
+  const dirs: string[] = [];
   for (const moduleDir of modules) {
-    const relative = moduleDir.startsWith(`${root}/`)
-      ? moduleDir.slice(root.length + 1)
-      : moduleDir;
-    if (!relative.startsWith("apps/")) continue;
-    if (await exists(`${moduleDir}/Dockerfile`)) apps.push(moduleDir);
+    if (await exists(`${moduleDir}/Dockerfile`)) dirs.push(moduleDir);
   }
-  return apps;
+  return dirs;
 }
 
 async function snapshot(
@@ -827,6 +820,24 @@ async function resolveSourceVersion(
  *   go directives and Dockerfile golang images, and apply the configured
  *   syncRules.
  */
+function validateSyncRules(rules: SyncRule[]): void {
+  for (const rule of rules) {
+    for (const target of rule.targets) {
+      if (target.type === "goMod" && rule.source.type !== "goModule") {
+        throw new Error("goMod target requires a goModule source");
+      }
+      if (
+        target.type === "workflowActionRef" &&
+        rule.source.type !== "githubAction"
+      ) {
+        throw new Error(
+          "workflowActionRef target requires a githubAction source",
+        );
+      }
+    }
+  }
+}
+
 export async function runWorkspaceSync(
   mode: "deps" | "go-version",
   workingDirectory: string,
@@ -857,6 +868,7 @@ export async function runWorkspaceSync(
   let root = "";
 
   try {
+    validateSyncRules(options.syncRules ?? []);
     root = await findWorkspaceRoot(workdir) ?? "";
     if (!root) {
       throw new Error(`no go.work found above ${workdir}`);
@@ -865,14 +877,14 @@ export async function runWorkspaceSync(
     const goWorkPath = `${root}/go.work`;
     const goWork = await Deno.readTextFile(goWorkPath);
     const modules = resolveWorkspaceModules(root, goWork);
-    const appDirs = await listAppDirs(root, modules);
+    const dockerfileDirs = await listDockerfileDirs(modules);
     const workflowFiles = await listWorkflowFiles(root);
 
     candidateFiles = [
       goWorkPath,
       `${root}/go.work.sum`,
       ...modules.flatMap((dir) => [`${dir}/go.mod`, `${dir}/go.sum`]),
-      ...appDirs.map((dir) => `${dir}/Dockerfile`),
+      ...dockerfileDirs.map((dir) => `${dir}/Dockerfile`),
       ...workflowFiles,
     ];
     before = await snapshot(candidateFiles);
@@ -968,8 +980,8 @@ export async function runWorkspaceSync(
     }
 
     const dockerfileContents = new Map<string, string>();
-    for (const appDir of appDirs) {
-      const path = `${appDir}/Dockerfile`;
+    for (const moduleDir of dockerfileDirs) {
+      const path = `${moduleDir}/Dockerfile`;
       let content = await Deno.readTextFile(path);
       if (versions.go) {
         content = rewriteGolangTags(content, minorVersion(versions.go));
@@ -1156,11 +1168,14 @@ async function runAndRecord(
     mode,
     workdir,
   });
+  const runDeps: WorkspaceDeps = context.signal
+    ? { ...deps, run: makeRunner(context.signal) }
+    : deps;
   const result = await runWorkspaceSync(
     mode,
     workdir,
     versionArg,
-    deps,
+    runDeps,
     options,
   );
   const handle = await context.writeResource(
@@ -1181,7 +1196,7 @@ async function runAndRecord(
 /** Model definition for upgrading Go projects. */
 export const model = {
   type: "@dismal_swamper/goupgrade",
-  version: "2026.12.27.3",
+  version: "2026.12.29.0",
   globalArguments: GlobalArgsSchema,
   upgrades: [
     {
@@ -1203,6 +1218,11 @@ export const model = {
     },
     {
       toVersion: "2026.12.27.3",
+      description: "Version bump, no schema changes",
+      upgradeAttributes: (old: Record<string, unknown>) => old,
+    },
+    {
+      toVersion: "2026.12.29.0",
       description: "Version bump, no schema changes",
       upgradeAttributes: (old: Record<string, unknown>) => old,
     },
@@ -1241,6 +1261,7 @@ export const model = {
         args: { version: string },
         context: {
           globalArgs: GlobalArgs;
+          signal?: AbortSignal;
           writeResource: (
             specName: string,
             name: string,
@@ -1267,6 +1288,7 @@ export const model = {
         const cmd = new Deno.Command("go", {
           args: ["get", targetSpec],
           cwd: workdir,
+          signal: context.signal,
         });
 
         const { code, stderr } = await cmd.output();
@@ -1305,6 +1327,7 @@ export const model = {
         _args: Record<string, never>,
         context: {
           globalArgs: GlobalArgs;
+          signal?: AbortSignal;
           writeResource: (
             specName: string,
             name: string,
@@ -1325,6 +1348,7 @@ export const model = {
         const cmd = new Deno.Command("go", {
           args: ["get", "-u", "all"],
           cwd: workdir,
+          signal: context.signal,
         });
 
         const { code, stderr } = await cmd.output();
